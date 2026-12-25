@@ -3,13 +3,17 @@ package com.mobilador.win11launcher
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
@@ -28,6 +32,7 @@ class MainActivity : AppCompatActivity() {
 
     private var installedApps: List<AppInfoItem> = emptyList()
     private lateinit var panelContainer: LinearLayout
+    private lateinit var dimOverlay: View
     private lateinit var desktop: RelativeLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,55 +41,101 @@ class MainActivity : AppCompatActivity() {
         installedApps = loadInstalledApps()
 
         desktop = RelativeLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#0B2A5B"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#0A1E46"),
+                    Color.parseColor("#113E82"),
+                    Color.parseColor("#0A1E46")
+                )
+            )
         }
 
-        // Atalhos rápidos na área de trabalho (primeiros 4 apps encontrados)
-        val shortcutsBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.START or Gravity.TOP
-            setPadding(36, 48, 36, 36)
+        // Grade de atalhos na área de trabalho (lado esquerdo, estilo Windows 11)
+        val desktopGrid = GridLayout(this).apply {
+            columnCount = 1
+            setPadding(24, 36, 24, 160)
         }
-        installedApps.take(4).forEach { app ->
-            shortcutsBar.addView(createShortcutTile(app))
+        installedApps.take(6).forEach { app ->
+            desktopGrid.addView(createDesktopShortcut(app))
         }
-        val shortcutsParams = RelativeLayout.LayoutParams(
-            RelativeLayout.LayoutParams.MATCH_PARENT,
+        val desktopGridParams = RelativeLayout.LayoutParams(
+            RelativeLayout.LayoutParams.WRAP_CONTENT,
             RelativeLayout.LayoutParams.WRAP_CONTENT
         ).apply {
             addRule(RelativeLayout.ALIGN_PARENT_TOP)
+            addRule(RelativeLayout.ALIGN_PARENT_START)
         }
-        desktop.addView(shortcutsBar, shortcutsParams)
+        desktop.addView(desktopGrid, desktopGridParams)
 
-        // Painel flutuante (Menu Iniciar / Lista e Busca de Apps)
+        // Camada invisível atrás do Menu Iniciar para fechar ao tocar fora
+        dimOverlay = View(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#44000000"))
+            setOnClickListener { closeStartMenu() }
+        }
+        desktop.addView(
+            dimOverlay,
+            RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // Painel flutuante (Menu Iniciar estilo Windows 11)
         panelContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(24, 24, 24, 24)
+            setPadding(28, 28, 28, 24)
+            elevation = 16f
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F21C1C1C"))
+                setColor(Color.parseColor("#EE1F242D"))
                 cornerRadius = 28f
+                setStroke(2, Color.parseColor("#33FFFFFF"))
             }
         }
         val panelParams = RelativeLayout.LayoutParams(
             RelativeLayout.LayoutParams.MATCH_PARENT,
             RelativeLayout.LayoutParams.MATCH_PARENT
         ).apply {
-            setMargins(32, 80, 32, 165)
+            addRule(RelativeLayout.CENTER_HORIZONTAL)
+            setMargins(36, 90, 36, 170)
         }
         desktop.addView(panelContainer, panelParams)
 
-        // Barra de tarefas embaixo
+        // Barra de tarefas inferior (estilo Windows 11)
         val taskbar = RelativeLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#E61E1E1E"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E61A1D24"))
+                setStroke(1, Color.parseColor("#2AFFFFFF"))
+            }
             setPadding(24, 0, 24, 0)
         }
         val taskbarParams = RelativeLayout.LayoutParams(
             RelativeLayout.LayoutParams.MATCH_PARENT,
-            140
+            144
         ).apply {
             addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
         }
+
+        // Botão rápido de Configurações no canto esquerdo (para definir como launcher padrão)
+        val settingsBtn = TextView(this).apply {
+            text = "⚙"
+            setTextColor(Color.parseColor("#D0D7E2"))
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setPadding(16, 0, 16, 0)
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+            }
+        }
+        val settingsParams = RelativeLayout.LayoutParams(
+            RelativeLayout.LayoutParams.WRAP_CONTENT,
+            RelativeLayout.LayoutParams.MATCH_PARENT
+        ).apply {
+            addRule(RelativeLayout.ALIGN_PARENT_START)
+        }
+        taskbar.addView(settingsBtn, settingsParams)
 
         // Ícones centralizados (Iniciar + Busca)
         val centerIcons = LinearLayout(this).apply {
@@ -94,17 +145,24 @@ class MainActivity : AppCompatActivity() {
         val startBtn = TextView(this).apply {
             text = "⊞"
             setTextColor(Color.parseColor("#60CDFF"))
-            textSize = 28f
-            setPadding(24, 0, 24, 0)
+            textSize = 30f
+            setPadding(28, 8, 28, 8)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#18FFFFFF"))
+                cornerRadius = 14f
+            }
             setOnClickListener { toggleAppPanel(focusSearch = false) }
         }
         val searchBtn = TextView(this).apply {
             text = "🔍"
             textSize = 20f
-            setPadding(24, 0, 24, 0)
+            setPadding(28, 8, 28, 8)
             setOnClickListener { toggleAppPanel(focusSearch = true) }
         }
         centerIcons.addView(startBtn)
+        centerIcons.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(16, 1)
+        })
         centerIcons.addView(searchBtn)
 
         val centerParams = RelativeLayout.LayoutParams(
@@ -115,21 +173,37 @@ class MainActivity : AppCompatActivity() {
         }
         taskbar.addView(centerIcons, centerParams)
 
-        // Relógio no canto direito
+        // Bandeja do sistema no canto direito (Hora + Data)
+        val trayLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            setPadding(12, 0, 8, 0)
+        }
         val clock = TextClock(this).apply {
             format24Hour = "HH:mm"
             format12Hour = "HH:mm"
             setTextColor(Color.WHITE)
-            textSize = 14f
-            gravity = Gravity.CENTER
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.END
         }
-        val clockParams = RelativeLayout.LayoutParams(
+        val date = TextClock(this).apply {
+            format24Hour = "dd/MM/yyyy"
+            format12Hour = "dd/MM/yyyy"
+            setTextColor(Color.parseColor("#C7CED9"))
+            textSize = 11f
+            gravity = Gravity.END
+        }
+        trayLayout.addView(clock)
+        trayLayout.addView(date)
+
+        val trayParams = RelativeLayout.LayoutParams(
             RelativeLayout.LayoutParams.WRAP_CONTENT,
             RelativeLayout.LayoutParams.MATCH_PARENT
         ).apply {
             addRule(RelativeLayout.ALIGN_PARENT_END)
         }
-        taskbar.addView(clock, clockParams)
+        taskbar.addView(trayLayout, trayParams)
 
         desktop.addView(taskbar, taskbarParams)
         setContentView(desktop)
@@ -151,24 +225,30 @@ class MainActivity : AppCompatActivity() {
             .sortedBy { it.label.lowercase() }
     }
 
-    private fun createShortcutTile(app: AppInfoItem): LinearLayout {
+    private fun createDesktopShortcut(app: AppInfoItem): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(16, 12, 16, 12)
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(12, 12, 12, 12)
+            layoutParams = GridLayout.LayoutParams().apply {
+                width = 160
+                setMargins(0, 0, 8, 8)
+            }
             setOnClickListener { launchApp(app) }
 
             val iconView = ImageView(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(96, 96)
+                layoutParams = LinearLayout.LayoutParams(92, 92)
                 setImageDrawable(packageManager.getApplicationIcon(app.packageName))
             }
             val nameView = TextView(this@MainActivity).apply {
                 text = app.label
                 setTextColor(Color.WHITE)
-                textSize = 12f
-                maxLines = 1
+                textSize = 11f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
-                setPadding(0, 8, 0, 0)
+                setShadowLayer(4f, 0f, 1f, Color.BLACK)
+                setPadding(0, 6, 0, 0)
             }
             addView(iconView)
             addView(nameView)
@@ -177,45 +257,51 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleAppPanel(focusSearch: Boolean) {
         if (panelContainer.visibility == View.VISIBLE) {
-            panelContainer.visibility = View.GONE
+            closeStartMenu()
             return
         }
         buildAppPanel(focusSearch)
+        dimOverlay.visibility = View.VISIBLE
         panelContainer.visibility = View.VISIBLE
+    }
+
+    private fun closeStartMenu() {
+        dimOverlay.visibility = View.GONE
+        panelContainer.visibility = View.GONE
     }
 
     private fun buildAppPanel(focusSearch: Boolean) {
         panelContainer.removeAllViews()
 
-        val header = TextView(this).apply {
-            text = "Aplicativos e Jogos"
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            setPadding(8, 0, 8, 12)
-        }
-        panelContainer.addView(header)
-
         val searchInput = EditText(this).apply {
-            hint = "Pesquisar app ou jogo..."
-            setHintTextColor(Color.parseColor("#9E9E9E"))
+            hint = "Pesquisar apps, jogos e configurações"
+            setHintTextColor(Color.parseColor("#9DA5B4"))
             setTextColor(Color.WHITE)
-            textSize = 15f
-            setPadding(20, 14, 20, 14)
+            textSize = 14f
+            setPadding(24, 16, 24, 16)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#2B2B2B"))
-                cornerRadius = 16f
+                setColor(Color.parseColor("#2A303C"))
+                cornerRadius = 22f
+                setStroke(1, Color.parseColor("#3DFFFFFF"))
             }
         }
         panelContainer.addView(searchInput)
+
+        val pinnedLabel = TextView(this).apply {
+            text = "Todos os aplicativos"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(8, 20, 8, 10)
+        }
+        panelContainer.addView(pinnedLabel)
 
         val scrollView = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
-            ).apply {
-                topMargin = 16
-            }
+            )
         }
         val listLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -235,20 +321,26 @@ class MainActivity : AppCompatActivity() {
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(12, 14, 12, 14)
+                    setPadding(16, 14, 16, 14)
+                    background = GradientDrawable().apply {
+                        setColor(Color.TRANSPARENT)
+                        cornerRadius = 14f
+                    }
                     setOnClickListener {
-                        panelContainer.visibility = View.GONE
+                        closeStartMenu()
                         launchApp(app)
                     }
                 }
                 val icon = ImageView(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(76, 76)
+                    layoutParams = LinearLayout.LayoutParams(72, 72)
                     setImageDrawable(packageManager.getApplicationIcon(app.packageName))
                 }
                 val title = TextView(this).apply {
                     text = app.label
                     setTextColor(Color.WHITE)
-                    textSize = 15f
+                    textSize = 14f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                     setPadding(20, 0, 0, 0)
                 }
                 row.addView(icon)
