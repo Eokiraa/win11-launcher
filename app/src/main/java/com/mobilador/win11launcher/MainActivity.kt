@@ -1,9 +1,17 @@
 package com.mobilador.win11launcher
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
@@ -20,6 +28,7 @@ import android.widget.RelativeLayout
 import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 data class AppInfoItem(
@@ -31,9 +40,14 @@ data class AppInfoItem(
 class MainActivity : AppCompatActivity() {
 
     private var installedApps: List<AppInfoItem> = emptyList()
+    private lateinit var pinnedGrid: GridLayout
     private lateinit var panelContainer: LinearLayout
     private lateinit var dimOverlay: View
     private lateinit var desktop: RelativeLayout
+
+    private val prefs by lazy {
+        getSharedPreferences("win11_launcher_prefs", Context.MODE_PRIVATE)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,34 +55,25 @@ class MainActivity : AppCompatActivity() {
         installedApps = loadInstalledApps()
 
         desktop = RelativeLayout(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(
-                    Color.parseColor("#0A1E46"),
-                    Color.parseColor("#113E82"),
-                    Color.parseColor("#0A1E46")
-                )
-            )
+            background = Win11WallpaperDrawable()
         }
 
-        // Grade de atalhos na área de trabalho (lado esquerdo, estilo Windows 11)
-        val desktopGrid = GridLayout(this).apply {
+        // Grade de atalhos fixados na área de trabalho
+        pinnedGrid = GridLayout(this).apply {
             columnCount = 1
             setPadding(24, 36, 24, 160)
         }
-        installedApps.take(6).forEach { app ->
-            desktopGrid.addView(createDesktopShortcut(app))
-        }
-        val desktopGridParams = RelativeLayout.LayoutParams(
+        val gridParams = RelativeLayout.LayoutParams(
             RelativeLayout.LayoutParams.WRAP_CONTENT,
             RelativeLayout.LayoutParams.WRAP_CONTENT
         ).apply {
             addRule(RelativeLayout.ALIGN_PARENT_TOP)
             addRule(RelativeLayout.ALIGN_PARENT_START)
         }
-        desktop.addView(desktopGrid, desktopGridParams)
+        desktop.addView(pinnedGrid, gridParams)
+        refreshDesktopShortcuts()
 
-        // Camada invisível atrás do Menu Iniciar para fechar ao tocar fora
+        // Camada escura atrás do Menu Iniciar para fechar ao tocar fora
         dimOverlay = View(this).apply {
             visibility = View.GONE
             setBackgroundColor(Color.parseColor("#44000000"))
@@ -89,7 +94,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(28, 28, 28, 24)
             elevation = 16f
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EE1F242D"))
+                setColor(Color.parseColor("#F01F242D"))
                 cornerRadius = 28f
                 setStroke(2, Color.parseColor("#33FFFFFF"))
             }
@@ -118,7 +123,7 @@ class MainActivity : AppCompatActivity() {
             addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
         }
 
-        // Botão rápido de Configurações no canto esquerdo (para definir como launcher padrão)
+        // Botão rápido de Configurações no canto esquerdo
         val settingsBtn = TextView(this).apply {
             text = "⚙"
             setTextColor(Color.parseColor("#D0D7E2"))
@@ -137,31 +142,30 @@ class MainActivity : AppCompatActivity() {
         }
         taskbar.addView(settingsBtn, settingsParams)
 
-        // Ícones centralizados (Iniciar + Busca)
+        // Ícones centralizados: Logo Windows 11 + Lupa estilo Windows 11
         val centerIcons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val startBtn = TextView(this).apply {
-            text = "⊞"
-            setTextColor(Color.parseColor("#60CDFF"))
-            textSize = 30f
-            setPadding(28, 8, 28, 8)
+        val startBtn = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(84, 84)
+            setPadding(16, 16, 16, 16)
+            setImageDrawable(Win11StartIconDrawable())
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#18FFFFFF"))
                 cornerRadius = 14f
             }
             setOnClickListener { toggleAppPanel(focusSearch = false) }
         }
-        val searchBtn = TextView(this).apply {
-            text = "🔍"
-            textSize = 20f
-            setPadding(28, 8, 28, 8)
+        val searchBtn = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(84, 84)
+            setPadding(16, 16, 16, 16)
+            setImageDrawable(Win11SearchIconDrawable(Color.parseColor("#E6EBF2")))
             setOnClickListener { toggleAppPanel(focusSearch = true) }
         }
         centerIcons.addView(startBtn)
         centerIcons.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(16, 1)
+            layoutParams = LinearLayout.LayoutParams(18, 1)
         })
         centerIcons.addView(searchBtn)
 
@@ -209,6 +213,40 @@ class MainActivity : AppCompatActivity() {
         setContentView(desktop)
     }
 
+    private fun getPinnedPackages(): List<String> {
+        val saved = prefs.getString("pinned_apps", null)
+        if (saved == null) {
+            val defaults = installedApps.take(5).map { it.packageName }
+            prefs.edit().putString("pinned_apps", defaults.joinToString(",")).apply()
+            return defaults
+        }
+        return if (saved.isBlank()) emptyList() else saved.split(",").distinct()
+    }
+
+    private fun togglePinApp(app: AppInfoItem) {
+        val current = getPinnedPackages().toMutableList()
+        if (current.contains(app.packageName)) {
+            current.remove(app.packageName)
+            Toast.makeText(this, "Removido da área de trabalho: ${app.label}", Toast.LENGTH_SHORT).show()
+        } else {
+            current.add(app.packageName)
+            Toast.makeText(this, "Fixado na área de trabalho: ${app.label}", Toast.LENGTH_SHORT).show()
+        }
+        prefs.edit().putString("pinned_apps", current.joinToString(",")).apply()
+        refreshDesktopShortcuts()
+    }
+
+    private fun refreshDesktopShortcuts() {
+        pinnedGrid.removeAllViews()
+        val pinned = getPinnedPackages()
+        val appsToShow = pinned.mapNotNull { pkg ->
+            installedApps.find { it.packageName == pkg }
+        }
+        appsToShow.forEach { app ->
+            pinnedGrid.addView(createDesktopShortcut(app))
+        }
+    }
+
     private fun loadInstalledApps(): List<AppInfoItem> {
         val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -235,6 +273,10 @@ class MainActivity : AppCompatActivity() {
                 setMargins(0, 0, 8, 8)
             }
             setOnClickListener { launchApp(app) }
+            setOnLongClickListener {
+                togglePinApp(app)
+                true
+            }
 
             val iconView = ImageView(this@MainActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(92, 92)
@@ -273,28 +315,41 @@ class MainActivity : AppCompatActivity() {
     private fun buildAppPanel(focusSearch: Boolean) {
         panelContainer.removeAllViews()
 
-        val searchInput = EditText(this).apply {
-            hint = "Pesquisar apps, jogos e configurações"
-            setHintTextColor(Color.parseColor("#9DA5B4"))
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setPadding(24, 16, 24, 16)
+        val searchBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(18, 12, 22, 12)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#2A303C"))
                 cornerRadius = 22f
                 setStroke(1, Color.parseColor("#3DFFFFFF"))
             }
         }
-        panelContainer.addView(searchInput)
-
-        val pinnedLabel = TextView(this).apply {
-            text = "Todos os aplicativos"
+        val searchIcon = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(44, 44)
+            setImageDrawable(Win11SearchIconDrawable(Color.parseColor("#A5B0C2")))
+        }
+        val searchInput = EditText(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 14
+            }
+            hint = "Pesquisar apps, jogos e configurações"
+            setHintTextColor(Color.parseColor("#9DA5B4"))
             setTextColor(Color.WHITE)
             textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(8, 20, 8, 10)
+            background = null
         }
-        panelContainer.addView(pinnedLabel)
+        searchBox.addView(searchIcon)
+        searchBox.addView(searchInput)
+        panelContainer.addView(searchBox)
+
+        val helperHint = TextView(this).apply {
+            text = "Todos os aplicativos  •  Toque longo fixa/remove da tela"
+            setTextColor(Color.parseColor("#B6C0D0"))
+            textSize = 12f
+            setPadding(8, 18, 8, 10)
+        }
+        panelContainer.addView(helperHint)
 
         val scrollView = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -329,6 +384,10 @@ class MainActivity : AppCompatActivity() {
                     setOnClickListener {
                         closeStartMenu()
                         launchApp(app)
+                    }
+                    setOnLongClickListener {
+                        togglePinApp(app)
+                        true
                     }
                 }
                 val icon = ImageView(this).apply {
@@ -370,4 +429,149 @@ class MainActivity : AppCompatActivity() {
         }
         startActivity(intent)
     }
+}
+
+private class Win11StartIconDrawable : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0078D4")
+    }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        val size = minOf(b.width(), b.height()).toFloat()
+        val left = b.centerX() - size / 2f
+        val top = b.centerY() - size / 2f
+        val gap = size * 0.06f
+        val cell = (size - gap) / 2f
+        val radius = cell * 0.14f
+
+        for (row in 0..1) {
+            for (col in 0..1) {
+                val x0 = left + col * (cell + gap)
+                val y0 = top + row * (cell + gap)
+                val rect = RectF(x0, y0, x0 + cell, y0 + cell)
+                canvas.drawRoundRect(rect, radius, radius, paint)
+            }
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+private class Win11SearchIconDrawable(color: Int) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        val size = minOf(b.width(), b.height()).toFloat()
+        paint.strokeWidth = maxOf(2.5f, size * 0.095f)
+
+        val cx = b.centerX() - size * 0.05f
+        val cy = b.centerY() - size * 0.05f
+        val radius = size * 0.28f
+
+        canvas.drawCircle(cx, cy, radius, paint)
+
+        val angle = Math.toRadians(45.0)
+        val startX = cx + (radius * Math.cos(angle)).toFloat()
+        val startY = cy + (radius * Math.sin(angle)).toFloat()
+        val endX = startX + size * 0.22f
+        val endY = startY + size * 0.22f
+
+        canvas.drawLine(startX, startY, endX, endY, paint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+private class Win11WallpaperDrawable : Drawable() {
+    private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#07193A")
+    }
+    private val wave1Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0D3B7A")
+    }
+    private val wave2Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1864B8")
+    }
+    private val wave3Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38A3F1")
+    }
+
+    override fun draw(canvas: Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        canvas.drawRect(0f, 0f, w, h, basePaint)
+
+        val p1 = Path().apply {
+            moveTo(0f, h * 0.52f)
+            cubicTo(w * 0.28f, h * 0.22f, w * 0.62f, h * 0.78f, w, h * 0.36f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        canvas.drawPath(p1, wave1Paint)
+
+        val p2 = Path().apply {
+            moveTo(0f, h * 0.66f)
+            cubicTo(w * 0.35f, h * 0.42f, w * 0.68f, h * 0.88f, w, h * 0.54f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        canvas.drawPath(p2, wave2Paint)
+
+        val p3 = Path().apply {
+            moveTo(w * 0.12f, h * 0.78f)
+            cubicTo(w * 0.45f, h * 0.58f, w * 0.75f, h * 0.92f, w, h * 0.68f)
+            lineTo(w, h)
+            lineTo(w * 0.12f, h)
+            close()
+        }
+        canvas.drawPath(p3, wave3Paint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        basePaint.alpha = alpha
+        wave1Paint.alpha = alpha
+        wave2Paint.alpha = alpha
+        wave3Paint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        basePaint.colorFilter = colorFilter
+        wave1Paint.colorFilter = colorFilter
+        wave2Paint.colorFilter = colorFilter
+        wave3Paint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.OPAQUE
 }
